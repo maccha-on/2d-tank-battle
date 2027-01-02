@@ -3,6 +3,8 @@ import {
 	CLOUD,
 	floodStart,
 	shipMasts,
+	mineLevels,
+	mineShafts,
 	barrelPowers,
 	columns,
 	HEIGHT,
@@ -126,6 +128,47 @@ function shipBackdrop(c: Ctx) {
 			path(c, "M0 -76L104 -52L0 -25Z", "#e34f48");
 		}
 		c.restore();
+	}
+	c.restore();
+}
+
+function mineBackdrop(c: Ctx) {
+	c.save();
+	c.fillStyle = "#50506e";
+	c.fillRect(0, 0, WIDTH, HEIGHT);
+	for (const { floor, ledges } of mineLevels) {
+		for (const [left, right] of ledges) {
+			const width = right - left;
+			const roof = floor - 88;
+			box(c, left + 14, roof, width - 28, 198, 52, "#343851");
+			for (let x = left + 60; x < right - 30; x += 90)
+				box(c, x, roof + 22, 34, 168, 12, "#404261");
+			for (const side of [left + 54, right - 54]) {
+				const inward = side < left + width / 2 ? 1 : -1;
+				box(c, side - 10, roof, 20, 174, 3, "#81615b");
+				c.save();
+				c.translate(side, roof + 64);
+				c.rotate(inward * Math.PI / 4);
+				box(c, -7, -84, 14, 90, 2, "#967265");
+				c.restore();
+			}
+			box(c, left + 30, roof, width - 60, 18, 3, "#a07963");
+			const lamp = left + width / 2;
+			const glow = c.createRadialGradient(lamp, roof + 52, 4, lamp, roof + 52, 100);
+			glow.addColorStop(0, "#ffbb51ad");
+			glow.addColorStop(1, "#ffc65400");
+			c.fillStyle = glow;
+			c.fillRect(lamp - 100, roof - 48, 200, 200);
+			box(c, lamp - 2, roof + 16, 4, 24, 2, "#282940");
+			box(c, lamp - 10, roof + 36, 20, 26, 5, "#ffe895", 3);
+			box(c, lamp - 16, roof + 33, 32, 7, 3, "#433749");
+		}
+	}
+	for (const [x, top, bottom] of mineShafts) {
+		if (bottom === HEIGHT) continue;
+		for (const dx of [-32, 26]) box(c, x + dx, top, 6, bottom - top, 2, "#977662");
+		for (let y = top + 10; y < bottom; y += 30)
+			box(c, x - 30, y, 60, 6, 2, "#977662");
 	}
 	c.restore();
 }
@@ -268,7 +311,8 @@ function landscape(c: Ctx, b: Battle, original: Uint8Array) {
 				dot(c, (i * 267) % WIDTH, 700 + Math.sin(i * 3) * 38, 80, "#ffdfb322");
 	}
 	c.restore();
-	c.fillStyle = night ? "#dcd7fb66" : "#fff7e873";
+	if (stage === "mine") mineBackdrop(c);
+	c.fillStyle = stage === "mine" ? "#d5ceee33" : night ? "#dcd7fb66" : "#fff7e873";
 	c.fillRect(0, 0, WIDTH, HEIGHT);
 	for (let x = 0; x < WIDTH; x += CELL) {
 		let depth = 0;
@@ -282,6 +326,13 @@ function landscape(c: Ctx, b: Battle, original: Uint8Array) {
 			depth += CELL;
 			const material = ground[cell];
 			if (!material) continue;
+			if (stage === "mine") {
+				const band = Math.floor((y + 9 * Math.sin(x / 42) + 5 * Math.cos(x / 21)) / 20);
+				c.fillStyle = layer < 4 ? "#261e38" : layer < 10 ? "#ffcb75"
+					: layer < 18 ? "#b56c44" : ["#34283c", "#493448", "#624254"][band % 3] ?? ink;
+				c.fillRect(x, y, CELL, CELL);
+				continue;
+			}
 			if (stage === "ship") {
 				if (material === CLOUD) {
 					const edge = layer < 4 || !solid(original, x, y + 4);
@@ -369,6 +420,19 @@ function landscape(c: Ctx, b: Battle, original: Uint8Array) {
 									: "#8f503b";
 			c.fillRect(x, y, CELL, CELL);
 		}
+	}
+	if (stage === "mine") {
+		for (let i = 0; i < 136; i++) {
+			const x = (i * 353) % WIDTH;
+			const y = (i * 151) % HEIGHT;
+			if (!solid(ground, x, y) || !solid(ground, x, y - 32) || !solid(ground, x + 16, y + 12)) continue;
+			c.save();
+			c.translate(x, y);
+			path(c, "M-6 2L1 -10L8 -4L6 6L-2 9Z", i % 2 ? "#eeb04c" : "#54c9c4", 2);
+			dot(c, 13, 6, 4, i % 2 ? "#ffda77" : "#99efea");
+			c.restore();
+		}
+		return;
 	}
 	if (stage === "ship") return;
 	for (let i = 0; i < 300; i++) {

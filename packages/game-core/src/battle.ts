@@ -1,5 +1,5 @@
 import { BASE_FUEL, movementRange, turnFuel, type Character } from "./fuel.ts";
-import { MAX_WIND_LEVEL, nextWind, windAcceleration } from "./wind.ts";
+import { maxWindLevel, nextWind, windAcceleration } from "./wind.ts";
 import {
 	CELL,
 	HEIGHT,
@@ -31,7 +31,7 @@ export const weapons = [
 	{ name: "徹甲弾", damage: 40, radius: 0.3, tip: "高威力・小さな穴" },
 	{ name: "爆風弾", damage: 20, radius: 0.5, tip: "周囲の戦車を吹き飛ばす" },
 	{ name: "ワープ弾", damage: 0, radius: 0, tip: "着弾した足場へ移動" },
-	{ name: "掘削弾", damage: 15, radius: 2, tip: "広い範囲の地面を削る" },
+	{ name: "掘削弾", damage: 15, radius: 1, tip: "着弾時の進行方向へ深く掘る" },
 ] as const;
 type Body = Point & { vx: number; vy: number };
 export type EliminationReason =
@@ -95,6 +95,12 @@ export const barrelPowers = {
 	strong: { radius: 3, damage: 60 },
 };
 const initialBarrels: Record<Stage, Barrel[]> = {
+	mine: [
+		{ x: 956, y: 308, power: "weak" },
+		{ x: 1244, y: 578, power: "normal" },
+		{ x: 286, y: 844, power: "strong" },
+		{ x: 2004, y: 1106, power: "normal" },
+	],
 	ship: [
 		{ x: 562, y: 640, power: "weak" },
 		{ x: 1450, y: 844, power: "normal" },
@@ -159,6 +165,10 @@ export function addEvent(b: Battle, event: EventData): Battle {
 	};
 }
 
+function initialDrillAmmo(stage: Stage, character: Character) {
+	return (stage === "mine" ? 3 : 0) + (character === "dog" ? 1 : 0);
+}
+
 function initialWarpAmmo(stage: Stage) {
 	if (stage === "warp") return Infinity;
 	return stage === "ship" ? 3 : 1;
@@ -175,7 +185,7 @@ export function createBattle(stage: Stage = "meadow", seed = 1): Battle {
 		hp: 100,
 		maxHp: 100,
 		boost: false,
-		ammo: [Infinity, 1, 1, initialWarpAmmo(stage), i],
+		ammo: [Infinity, 1, 1, initialWarpAmmo(stage), initialDrillAmmo(stage, i === 0 ? "cat" : "dog")],
 	}));
 	const sites = landingSites(ground);
 	const hole = sites.find(
@@ -252,7 +262,7 @@ export function createOnlineBattle(
 				1,
 				1,
 				initialWarpAmmo(stage),
-				character === "dog" ? 1 : 0,
+				initialDrillAmmo(stage, character),
 			],
 		};
 	});
@@ -291,7 +301,7 @@ export function createPractice(
 	if (!player || !other) throw new Error("練習用の開始位置がありません");
 	return {
 		...battle,
-		wind: Number.isInteger(wind) && Math.abs(wind) <= MAX_WIND_LEVEL ? wind : 0,
+		wind: Number.isInteger(wind) && Math.abs(wind) <= maxWindLevel(stage) ? wind : 0,
 		tanks: [{ ...player, ammo: weapons.map(() => Infinity) }],
 		items: [],
 		practice: {
@@ -330,19 +340,33 @@ function vacant(b: Battle) {
 			),
 	);
 }
+function addBarrel(b: Battle, site: Point, seed: number, supply: boolean): Battle {
+	const power = pick(["weak", "normal", "strong"] as const, seed) ?? "normal";
+	return { ...b, seed, barrels: [...b.barrels, { ...site, power, supply }] };
+}
+
+function replenishMine(b: Battle, survivors: number): Battle {
+	const seed = random(b.seed);
+	const count = toSample(seed) < (survivors - 2) / 8 ? 2 : 1;
+	let next = { ...b, seed };
+	for (let i = 0; i < count; i++) {
+		const locationSeed = random(next.seed);
+		const site = pick(vacant(next), locationSeed);
+		if (!site) break;
+		next = addBarrel(next, site, random(locationSeed), false);
+	}
+	return next;
+}
+
 function spawn(b: Battle): Battle {
 	if (b.items.length + b.barrels.filter((barrel) => barrel.supply).length >= 3) return b;
 	const seed = random(b.seed),
 		site = pick(vacant(b), seed);
 	const kinds: (Item["kind"] | "火薬樽")[] = ["回復", "燃料", "特殊弾", "ワープホール"];
-	if (b.barrelSupplies) kinds.push("火薬樽");
+	if (b.barrelSupplies && b.stage !== "mine") kinds.push("火薬樽");
 	const kind = pick(kinds, random(seed));
 	if (!site || !kind) return b;
-	if (kind === "火薬樽") {
-		const nextSeed = random(random(seed));
-		const power = pick(["weak", "normal", "strong"] as const, nextSeed) ?? "normal";
-		return { ...b, seed: nextSeed, barrels: [...b.barrels, { ...site, power, supply: true }] };
-	}
+	if (kind === "火薬樽") return addBarrel(b, site, random(random(seed)), true);
 	return { ...b, seed: random(seed), items: [...b.items, { ...site, kind }] };
 }
 
@@ -358,6 +382,7 @@ function refreshSupplies(b: Battle, newRound: boolean): Battle {
 			seed,
 			supplySeat: survivors[Math.floor(toSample(seed) * supplyDrawSlots)],
 		};
+		if (b.stage === "mine") b = replenishMine(b, survivors.length);
 	}
 	const seat = b.supplySeat;
 	if (seat === undefined) return b;
@@ -493,7 +518,7 @@ export function cancelAim(b: Battle): Battle {
 
 function nextTurn(b: Battle): Battle {
 	const seed = random(b.seed);
-	const wind = nextWind(b.wind, toSample(seed));
+	const wind = nextWind(b.wind, toSample(seed), maxWindLevel(b.stage));
 	if (b.practice)
 		return {
 			...b,
@@ -608,6 +633,7 @@ function impact(
 	direct = -1,
 	targetHit = false,
 	barrel?: Barrel,
+	direction?: Point,
 ): Battle {
 	let result: Battle = {
 		...b,
@@ -641,7 +667,7 @@ function impact(
 		});
 	}
 	return {
-		...blast(result, hit, b.weapon, b.active, direct),
+		...blast(result, hit, b.weapon, b.active, direct, { direction }),
 		notice: targetHit ? "標的に命中しました" : "",
 	};
 }
@@ -649,7 +675,18 @@ function impact(
 function detonate(b: Battle, barrel: Barrel, owner: number) {
 	const center = { x: barrel.x, y: barrel.y - 20 };
 	const barrels = b.barrels.filter((p) => p !== barrel);
-	return blast({ ...b, barrels, hit: center }, center, 0, owner, -1, false, barrel.power);
+	return blast({ ...b, barrels, hit: center }, center, 0, owner, -1, { barrel: barrel.power });
+}
+
+function drillDepth(ground: Uint8Array, hit: Point, direction: Point, maximum: number) {
+	// 別の坑道や鉄に達したら、中心線の先にある地形は削らない。
+	for (let depth = 0; depth < maximum; depth += CELL / 2) {
+		const material = materialAt(
+			ground, hit.x + direction.x * depth, hit.y + direction.y * depth,
+		);
+		if (!material || material === STEEL) return depth;
+	}
+	return maximum;
 }
 
 function blast(
@@ -658,8 +695,11 @@ function blast(
 	index: number,
 	owner: number,
 	direct: number,
-	mine = false,
-	barrel?: Barrel["power"],
+	{ mine = false, barrel, direction }: {
+		mine?: boolean;
+		barrel?: Barrel["power"];
+		direction?: Point;
+	} = {},
 ): Battle {
 	const weapon = barrel ? barrelPowers[barrel] : weapons[index] ?? weapons[0];
 	const range = (barrel ? weapon.radius : 2) * TANK;
@@ -703,18 +743,28 @@ function blast(
 	const bridges = woodenBridges[b.stage];
 	const damagedBridges = new Set<(typeof bridges)[number]>();
 	const radius = weapon.radius * TANK;
+	const drilling = index === 4 && !barrel;
+	const depth = drilling && direction ? drillDepth(ground, hit, direction, 2 * radius) : 0;
+	const extent = drilling ? radius + depth : radius;
 	for (
-		let y = Math.max(0, Math.ceil((hit.y - radius) / CELL) * CELL);
-		y < HEIGHT && y <= hit.y + radius;
+		let y = Math.max(0, Math.ceil((hit.y - extent) / CELL) * CELL);
+		(!drilling || depth > 0) && y < HEIGHT && y <= hit.y + extent;
 		y += CELL
 	) {
-		const half = Math.sqrt(radius ** 2 - (y - hit.y) ** 2);
+		const half = drilling ? extent : Math.sqrt(radius ** 2 - (y - hit.y) ** 2);
 		const left = Math.max(0, Math.ceil((hit.x - half) / CELL));
 		const right = Math.min(columns, Math.floor((hit.x + half) / CELL) + 1);
 		const row = (y / CELL) * columns;
 		for (let x = left; x < right; x++) {
 			const cell = row + x;
 			if (!ground[cell] || ground[cell] === STEEL) continue;
+			if (drilling && direction) {
+				const dx = x * CELL + CELL / 2 - hit.x;
+				const dy = y + CELL / 2 - hit.y;
+				const forward = dx * direction.x + dy * direction.y;
+				const across = dy * direction.x - dx * direction.y;
+				if (forward < 0 || forward >= depth || Math.abs(across) >= radius) continue;
+			}
 			if (ground[cell] === WOOD) {
 				const bridge = bridges.find(
 					(b) =>
@@ -810,7 +860,7 @@ function applyHazards(b: Battle): Battle {
 			0,
 			mine.owner,
 			contact,
-			true,
+			{ mine: true },
 		);
 	}
 	return {
@@ -819,7 +869,7 @@ function applyHazards(b: Battle): Battle {
 	};
 }
 
-type Collision = { hit?: Point; direct?: number; targetHit?: boolean; barrel?: Barrel };
+type Collision = { hit?: Point; direct?: number; targetHit?: boolean; barrel?: Barrel; direction?: Point };
 function trace(b: Battle, s: Body, owner: number): Body | Collision {
 	const vy = s.vy + gravity * STEP;
 	const vx = s.vx + windAcceleration(b.wind) * STEP;
@@ -845,8 +895,14 @@ function trace(b: Battle, s: Body, owner: number): Body | Collision {
 				y <= t.y,
 		);
 		const tank = b.tanks[contact];
-		if (battleSolid(b, x, y) || tank)
-			return { hit: { x, y }, direct: tank && y <= tank.y - 14 ? contact : -1 };
+		if (battleSolid(b, x, y) || tank) {
+			const speed = Math.hypot(vx, vy);
+			return {
+				hit: { x, y },
+				direct: tank && y <= tank.y - 14 ? contact : -1,
+				direction: speed > 0 ? { x: vx / speed, y: vy / speed } : undefined,
+			};
+		}
 	}
 	return { x: s.x + vx * STEP, y: s.y + vy * STEP, vx, vy };
 }
@@ -857,7 +913,7 @@ function fly(b: Battle): Battle {
 	const after = trace(b, s, b.active);
 	return "vx" in after
 		? { ...b, shell: after }
-		: impact(b, after.hit, after.direct, after.targetHit, after.barrel);
+		: impact(b, after.hit, after.direct, after.targetHit, after.barrel, after.direction);
 }
 
 export function fireVolley(
@@ -928,7 +984,9 @@ function flyVolley(b: Battle): Battle {
 			tank.y - 14 >= hit.y &&
 			tank.y - 38 <= hit.y;
 		next = {
-			...blast(next, hit, shell.weapon, shell.owner, struck ? direct : -1),
+			...blast(next, hit, shell.weapon, shell.owner, struck ? direct : -1, {
+				direction: contact.direction,
+			}),
 			hit,
 		};
 	}

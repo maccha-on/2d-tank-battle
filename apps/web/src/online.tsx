@@ -330,11 +330,13 @@ export function OnlineLobby({
 										))}
 									</select>
 								</label>
-								<label>
+								{room.settings.stage === "mine" ? (
+									<span>火薬樽を毎ラウンド補充</span>
+								) : <label>
 									<input type="checkbox" checked={room.settings.barrelSupplies ?? false}
 										disabled={!host} onChange={(e) => configure({ barrelSupplies: e.target.checked })} />
 									物資に火薬樽を含める
-								</label>
+								</label>}
 							</div>
 						</fieldset>
 						<fieldset className="waiting-settings">
@@ -356,7 +358,9 @@ export function OnlineLobby({
 									))}
 								</select>
 								<span>
-									{animalIcons[animal]} {animalTraits[animal]}
+									{animalIcons[animal]} {room.settings.stage === "mine" && animal === "dog"
+										? "掘削弾を4発持って始めます" : animalTraits[animal]}
+									{room.settings.stage === "mine" && animal !== "dog" && "（掘削弾3発）"}
 								</span>
 							</div>
 						</fieldset>

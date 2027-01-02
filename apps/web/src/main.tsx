@@ -15,6 +15,7 @@ import {
 	fuelLeft,
 	HEIGHT,
 	MAX_WIND_LEVEL,
+	maxWindLevel,
 	skip,
 	STEP,
 	tick,
@@ -597,12 +598,12 @@ function Gauge({
 	);
 }
 
-function WindIndicator({ level }: { level: number }) {
+function WindIndicator({ level, maximum }: { level: number; maximum: number }) {
 	const strength = Math.abs(level);
 	const description =
 		level === 0
 			? "無風"
-			: `${level < 0 ? "左向き" : "右向き"}、強さ${strength}（全${MAX_WIND_LEVEL}段階）`;
+			: `${level < 0 ? "左向き" : "右向き"}、強さ${strength}（最大${maximum}）`;
 	return (
 		<span
 			className="wind"
@@ -787,7 +788,8 @@ function GameBoard({
 							))}
 						</select>
 					)}
-					{!online && (
+					{!online && b.stage === "mine" && <span>火薬樽を毎ラウンド補充</span>}
+					{!online && b.stage !== "mine" && (
 						<label>
 							<input type="checkbox" checked={b.barrelSupplies ?? false}
 								onChange={(e) => actions.current.setBarrelSupplies(e.target.checked)} />
@@ -812,7 +814,8 @@ function GameBoard({
 								))}
 							</ul>
 							<p>
-								物資は回復・燃料・特殊弾・ワープホールです。水面の点線は次の水位を示します。
+								物資は回復・燃料・特殊弾・ワープホールです。
+								{b.stage === "mine" ? "炭鉱は水位が上がらず、毎ラウンド火薬樽が補充されます。" : "水面の点線は次の水位を示します。"}
 							</p>
 						</div>
 					</details>
@@ -882,7 +885,7 @@ function GameBoard({
 					<div className="gauges">
 						<Gauge label="燃料" value={fuel} maximum={b.fuel} />
 						<Gauge label="弾速" value={aim?.power ?? 0} maximum={1} speed />
-						<WindIndicator level={b.wind} />
+						<WindIndicator level={b.wind} maximum={maxWindLevel(b.stage)} />
 					</div>
 					<div className="buttons">
 						{weapons.map((w, i) => {
