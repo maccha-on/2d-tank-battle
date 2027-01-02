@@ -184,6 +184,7 @@ function validSettings(value: unknown): value is Settings {
 	return (
 		typeof s.stage === "string" &&
 		Object.hasOwn(maps, s.stage) &&
+		(s.barrelSupplies === undefined || typeof s.barrelSupplies === "boolean") &&
 		(s.format === "solo" || s.format === "team") &&
 		(s.mode === "sequential" || s.mode === "simultaneous")
 	);
@@ -289,6 +290,8 @@ export function attachOnline(server: HttpServer) {
 				delay: b.delay,
 				weapon: b.weapon,
 				items: b.items,
+				barrels: b.barrels,
+				barrelSupplies: b.barrelSupplies,
 				notice: b.notice,
 				tanks: b.tanks.map(wireTank),
 			},
@@ -670,6 +673,7 @@ export function attachOnline(server: HttpServer) {
 			joined.edited ||= settings.mode !== joined.settings.mode;
 			joined.settings = {
 				stage: settings.stage,
+				barrelSupplies: settings.barrelSupplies ?? false,
 				format: settings.format,
 				mode: settings.mode,
 			};

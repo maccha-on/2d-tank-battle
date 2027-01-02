@@ -32,6 +32,9 @@ import { playerColor, renderer } from "./draw";
 import { OnlineLobby, unpackFrame, type MatchConnection } from "./online";
 import "./style.css";
 
+const itemSheet = new Image();
+itemSheet.src = "/battle-items.png";
+
 const names = ["ネコ", "イヌ"];
 const stages = Object.keys(maps) as Stage[];
 const eliminationLabels: Record<EliminationReason, string> = {
@@ -67,6 +70,7 @@ function useBattle(online?: MatchConnection) {
 	const enabled = useRef(true);
 	const actions = useRef({
 		reset: (_stage?: Stage) => {},
+		setBarrelSupplies: (_enabled: boolean) => {},
 		select: (_id: number) => {},
 		skip: () => {},
 		mine: () => {},
@@ -80,7 +84,7 @@ function useBattle(online?: MatchConnection) {
 		const seat = online?.initial.players.findIndex(
 			(player) => player.id === online.playerId,
 		);
-		const draw = renderer(el, playerNames, seat);
+		const draw = renderer(el, playerNames, itemSheet, seat);
 		let b = online ? unpackFrame(online.latest) : fresh();
 		let deadline = online ? online.receivedAt + online.latest.remainingMs : 0;
 		let finished = Boolean(online?.latest.result);
@@ -233,7 +237,10 @@ function useBattle(online?: MatchConnection) {
 				cancel();
 				keys.clear();
 				lastMoveSound = -Infinity;
-				update(fresh(stage));
+				update({ ...fresh(stage), barrelSupplies: b.barrelSupplies });
+			},
+			setBarrelSupplies(enabled) {
+				update({ ...b, barrelSupplies: enabled });
 			},
 			select(id: number) {
 				if (online) send({ kind: "weapon", index: id });
@@ -477,8 +484,10 @@ function useBattle(online?: MatchConnection) {
 		resize.observe(el);
 		if (field) resize.observe(field);
 		let mounted = true;
+		const redrawItems = () => draw(b, preview, trail);
+		itemSheet.addEventListener("load", redrawItems);
 		void document.fonts
-			.load('700 12px "Noto Sans JP"', `${playerNames.join("")}油弾＋`)
+			.load('700 12px "Noto Sans JP"', `${playerNames.join("")}`)
 			.then(() => {
 				if (mounted) draw(b, preview, trail);
 			})
@@ -507,6 +516,7 @@ function useBattle(online?: MatchConnection) {
 		el.addEventListener("pointercancel", blur);
 		return () => {
 			mounted = false;
+			itemSheet.removeEventListener("load", redrawItems);
 			for (const clip of Object.values(audio.current)) clip.pause();
 			online?.socket.off("battle", receive);
 			online?.socket.off("preview", receivePreview);
@@ -604,6 +614,12 @@ function WindIndicator({ level }: { level: number }) {
 			<span className="wind-track" aria-hidden="true">
 				<span
 					className="wind-fill"
+					data-direction={
+						level === 0 ? undefined : level < 0 ? "left" : "right"
+					}
+					data-strength={
+						strength <= 3 ? "low" : strength <= 5 ? "medium" : "high"
+					}
 					style={{
 						width: `${(strength / MAX_WIND_LEVEL) * 50}%`,
 						...(level < 0 ? { right: "50%" } : { left: "50%" }),
@@ -676,7 +692,7 @@ function GameBoard({
 			return [
 				{
 					id: event.id,
-					text: `${playerNames[event.actor]}の${event.mine ? "地雷" : weapons[event.weapon]?.name} → ${playerNames[event.target]} −${event.amount} HP`,
+					text: `${playerNames[event.actor]}の${event.barrel ? "火薬樽への直撃" : event.mine ? "地雷" : weapons[event.weapon]?.name} → ${playerNames[event.target]} −${event.amount} HP`,
 				},
 			];
 		if (event.kind === "item")
@@ -771,6 +787,13 @@ function GameBoard({
 							))}
 						</select>
 					)}
+					{!online && (
+						<label>
+							<input type="checkbox" checked={b.barrelSupplies ?? false}
+								onChange={(e) => actions.current.setBarrelSupplies(e.target.checked)} />
+							物資に火薬樽を含める
+						</label>
+					)}
 					{back && (
 						<button type="button" onClick={back}>
 							トップへ戻る
@@ -780,6 +803,7 @@ function GameBoard({
 						<summary>遊び方</summary>
 						<div>
 							<p>左右キーで移動し、戦車を撃ちたい方向と逆に引いて離します。</p>
+							<p>木樽は戦車で通り抜けられます。砲弾が直撃すると爆発し、威力は樽によって異なります。</p>
 							<ul>
 								{weapons.map((weapon) => (
 									<li key={weapon.name}>
@@ -813,9 +837,6 @@ function GameBoard({
 			</header>
 			<section>
 				<div className="field">
-					<div className="field-wind">
-						<WindIndicator level={b.wind} />
-					</div>
 					{online && !result && !replay && b.phase === "move" && (
 						<div
 							className={`turn-chip ${yourTurn && (seconds ?? 20) <= 5 ? "urgent" : ""}`}
@@ -861,6 +882,7 @@ function GameBoard({
 					<div className="gauges">
 						<Gauge label="燃料" value={fuel} maximum={b.fuel} />
 						<Gauge label="弾速" value={aim?.power ?? 0} maximum={1} speed />
+						<WindIndicator level={b.wind} />
 					</div>
 					<div className="buttons">
 						{weapons.map((w, i) => {
@@ -875,27 +897,7 @@ function GameBoard({
 									onClick={() => actions.current.select(i)}
 								>
 									<kbd>{i + 1}</kbd>
-									<svg viewBox="0 0 32 32" aria-hidden="true">
-										<path
-											fill={
-												["#96bad4", "#fa8060", "#ffab38", "#9961ef", "#56c29c"][
-													i
-												]
-											}
-											stroke="#223247"
-											strokeWidth="2"
-											strokeLinejoin="round"
-											d={
-												[
-													"M12 6h8v5a10 10 0 1 1-8 0Z M16 6q1-6 8-3",
-													"M5 19L19 5L29 3L27 13L13 27Z M4 22l6 6",
-													"M15 1l4 10 10-5-6 11 8 6-12-1-4 9-3-10-11 1 8-7-6-9 10 5Z",
-													"M16 2a14 14 0 1 0 14 14 11 11 0 1 1-12-9 6 6 0 1 1-5 10Q25 24 27 12Q27 3 16 2",
-													"M3 28L28 3 25 14 16 23Z M10 21l9 2 M16 15l9 1 M22 9l5 1",
-												][i]
-											}
-										/>
-									</svg>
+									<span className="item-icon" aria-hidden="true" style={{ backgroundPositionX: `${i * 25}%` }} />
 									{w.name}
 									<strong>{count === Infinity ? "∞" : count}</strong>
 								</button>
@@ -908,6 +910,7 @@ function GameBoard({
 								onClick={() => actions.current.mine()}
 							>
 								<kbd>M</kbd>
+								<span className="item-icon mine-icon" aria-hidden="true" />
 								地雷 <strong>{localTank.minesLeft ?? 0}</strong>
 							</button>
 						)}

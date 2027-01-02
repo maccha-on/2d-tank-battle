@@ -8,6 +8,7 @@ import {
 	solid,
 	tick,
 	WOOD,
+	woodenBridges,
 } from "../src/index.js";
 
 it("木橋の渓谷は初期位置から遊べ、木橋を燃料の範囲で渡れる", () => {
@@ -37,6 +38,27 @@ it("木橋に着弾すると全体が崩れ、下段の通路は残る", () => {
 	expect(solid(hit.ground, right - 2, top)).toBe(false);
 	expect(solid(hit.ground, left - 50, top)).toBe(true);
 	expect(solid(hit.ground, right + 50, top)).toBe(true);
-	expect(solid(hit.ground, center, 820)).toBe(true);
+	expect(solid(hit.ground, center, 1140)).toBe(true);
 	expect(materialAt(b.ground, center, top)).toBe(WOOD);
 });
+
+it.each(["meadow", "canyon"] as const)(
+	"%s で着弾した橋だけが崩れる",
+	(stage) => {
+		const b = createBattle(stage);
+		const [other, bridge] = woodenBridges[stage];
+		const hit = tick({
+			...b,
+			phase: "flight",
+			shell: {
+				x: (bridge.left + bridge.right) / 2,
+				y: bridge.top - 1,
+				vx: 0,
+				vy: 200,
+			},
+		});
+		expect(materialAt(hit.ground, bridge.left, bridge.top)).toBe(0);
+		expect(materialAt(hit.ground, bridge.right - 2, bridge.top)).toBe(0);
+		expect(materialAt(hit.ground, other.left, other.top)).toBe(WOOD);
+	},
+);

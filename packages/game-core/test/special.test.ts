@@ -11,7 +11,7 @@ import {
 	HEIGHT,
 	ICE,
 	materialAt,
-	movingPlatform,
+	movingPlatforms,
 	solid,
 	STEEL,
 	WIDTH,
@@ -27,6 +27,32 @@ function flatBattle() {
 	b.wind = 0;
 	return b;
 }
+
+it.each([["weak", 44, 15], ["normal", 66, 35], ["strong", 132, 60]] as const)(
+	"火薬樽 %s は固有の半径で地形を削り、距離に応じてダメージを与える",
+	(power, radius, damage) => {
+		const b = flatBattle();
+		b.barrels = [{ x: 800, y: 400, power }];
+		b.tanks = b.tanks.map((t, i) => i === 1 ? { ...t, x: 800 + radius / 2 } : t);
+		const next = tick({ ...b, phase: "flight", weapon: 1,
+			shell: { x: 800, y: 359, vx: 0, vy: 240 } });
+		expect(next.barrels).toEqual([]);
+		expect(solid(next.ground, 800, 380 + radius - 2)).toBe(false);
+		expect(solid(next.ground, 800, 380 + radius + 2)).toBe(true);
+		expect(next.events).toContainEqual(expect.objectContaining({
+			kind: "damage", barrel: power, amount: Math.round(damage / 2),
+		}));
+	},
+);
+it("同時に直撃した樽は一度だけ爆発し、近くの樽は誘爆しない", () => {
+	const b = flatBattle();
+	b.barrels = [{ x: 800, y: 400, power: "strong" }, { x: 918, y: 400, power: "weak" }];
+	const next = tick({ ...b, phase: "flight", shells: [0, 1].map(owner => ({
+		x: 800, y: 359, vx: 0, vy: 240, owner, weapon: 0,
+	})) });
+	expect(next.barrels).toEqual([]);
+	expect(next.events?.filter(e => e.kind === "impact" && e.effect === "blast" && e.barrel)).toHaveLength(1);
+});
 
 it("履帯への命中は車体への直撃より低い爆風ダメージになる", () => {
 	const b = flatBattle();
@@ -145,38 +171,55 @@ it("鉄壁には着弾しても壁を削らない", () => {
 });
 
 it("氷の上では燃料がない状態でも滑り、逆入力で止まれない", () => {
-	const b = createBattle("warp");
+	const b = flatBattle();
 	const player = b.tanks[0];
 	if (!player) throw new Error("戦車がありません");
-	b.tanks[0] = { ...player, x: 2100, y: 516, slip: 1 };
+	const row = (player.y / CELL) * columns;
+	b.ground.fill(ICE, row, row + columns);
+	b.tanks[0] = { ...player, slip: 1 };
 	b.fuel = 0;
-	expect(materialAt(b.ground, 2100, 516)).toBe(ICE);
 	const after = tick(b, -1);
-	expect(after.tanks[0]?.x).toBeGreaterThan(2100);
+	expect(after.tanks[0]?.x).toBeGreaterThan(player.x);
 	expect(after.travel).toBe(0);
 });
 
-it.each(["sky", "warp"] as const)(
-	"%s の可動足場は着弾後に戦車を運ぶ",
-	(stage) => {
-		const b = createBattle(stage);
-		const platform = movingPlatform(stage);
+it.each([
+	["sky", 0],
+	["sky", 1],
+	["warp", 0],
+] as const)("%s の可動足場 %i は着弾後に戦車を運ぶ", (stage, index) => {
+	const b = createBattle(stage);
+	const platform = movingPlatforms(stage)[index];
+	const player = b.tanks[0];
+	if (!platform || !player) throw new Error("足場か戦車がありません");
+	b.tanks[0] = { ...player, x: platform.x + 40, y: platform.y };
+	expect(airborne(b)).toBe(false);
+	const first = tick({ ...b, phase: "settle", delay: 0.85 });
+	const after = tick(first);
+	const next = movingPlatforms(stage, after.platformStep)[index];
+	expect(next).not.toEqual(platform);
+	expect(after.tanks[0]).toMatchObject({
+		x: (next?.x ?? 0) + 40,
+		y: next?.y,
+		vy: 0,
+	});
+	expect(after.ground).toBe(b.ground);
+});
+it.each([
+	[0, 2016, 328],
+	[1, 684, 380],
+] as const)("群島で島の端から鉄の足場 %i へ降りられる", (index, x, y) => {
+	for (const platformStep of [240, 720]) {
+		let b = createBattle("sky");
 		const player = b.tanks[0];
-		if (!platform || !player) throw new Error("足場か戦車がありません");
-		b.tanks[0] = { ...player, x: platform.x + 40, y: platform.y };
-		expect(airborne(b)).toBe(false);
-		const first = tick({ ...b, phase: "settle", delay: 0.85 });
-		const after = tick(first);
-		const next = movingPlatform(stage, after.platformStep);
-		expect(next).not.toEqual(platform);
-		expect(after.tanks[0]).toMatchObject({
-			x: (next?.x ?? 0) + 40,
-			y: next?.y,
-			vy: 0,
-		});
-		expect(after.ground).toBe(b.ground);
-	},
-);
+		const platform = movingPlatforms("sky", platformStep)[index];
+		if (!player || !platform) throw new Error("足場か戦車がありません");
+		b.platformStep = platformStep;
+		b.tanks[0] = { ...player, x, y };
+		for (let i = 0; i < 150; i++) b = tick(b, b.tanks[0]?.y === y ? -1 : 0);
+		expect(b.tanks[0]).toMatchObject({ y: platform.y, vy: 0 });
+	}
+});
 it("照準の取消後は残り燃料で移動を続ける", () => {
 	const b = tick(createBattle(), 1);
 	expect(tick(cancelAim(endMove(b)), 1).travel).toBe(2);
@@ -209,7 +252,7 @@ it("イヌの掘削弾は通常弾より広く削る", () => {
 });
 it("ワープ弾は足場に移動し、地形を変えない", () => {
 	const b = chooseWeapon(createBattle(), 3);
-	const result = land(b, 540, 190);
+	const result = land(b, 540, 140);
 	expect(result.hit?.x).toBeCloseTo(540, 0);
 	expect(result.tanks[0]).toMatchObject({ ...result.hit, hp: 100 });
 	expect(result.ground).toBe(b.ground);

@@ -1,5 +1,9 @@
 import {
 	CELL,
+	CLOUD,
+	floodStart,
+	shipMasts,
+	barrelPowers,
 	columns,
 	HEIGHT,
 	ICE,
@@ -10,7 +14,7 @@ import {
 	TANK,
 	TARGET_RADIUS,
 	materialAt,
-	movingPlatform,
+	movingPlatforms,
 	solid,
 	terrain,
 	type Aim,
@@ -21,6 +25,10 @@ import {
 } from "@game-2d-tank/game-core";
 
 type Ctx = CanvasRenderingContext2D;
+export function aimDotCount(power: number) {
+	return 1 + Math.max(1, Math.ceil(power * 4));
+}
+
 const ink = "#203247";
 const colors = [
 	"#087bb6",
@@ -73,6 +81,55 @@ function path(c: Ctx, d: string, color: string, line = 0) {
 		c.stroke(p);
 	}
 }
+function shipBackdrop(c: Ctx) {
+	c.save();
+	const sea = c.createLinearGradient(0, 750, 0, HEIGHT);
+	sea.addColorStop(0, "#73dfde");
+	sea.addColorStop(1, "#10739e");
+	c.fillStyle = sea;
+	c.fillRect(0, 750, WIDTH, HEIGHT - 750);
+	for (let i = 0; i < 94; i++)
+		box(c, (i * 197) % WIDTH, 752 + (i * 59) % 440, 34 + i % 5 * 14, 6, 3, "#e7ffff88");
+	// 淡い帆と索具は背景。砲弾が当たる帆桁と船板は格子から描く。
+	path(c, "M134 640Q195 868 622 1088H1778Q2205 868 2266 640Z", "#b88363");
+	for (const y of [760, 960]) {
+		for (let x = y === 760 ? 356 : 620; x < WIDTH - 300; x += 256) {
+			if (y === 960 && x > 1840) break;
+			dot(c, x, y, 36, "#815347");
+			dot(c, x, y, 30, "#ffd381");
+			dot(c, x, y, 23, "#43738a");
+			dot(c, x - 7, y - 8, 7, "#c8f4fe");
+		}
+	}
+	c.strokeStyle = "#97694b";
+	c.lineWidth = 5;
+	c.stroke(new Path2D("M150 638L680 286Q926 370 1180 160Q1450 426 1720 324L2250 638"));
+	for (const { x, top, width } of shipMasts) {
+		c.save();
+		c.translate(x, top);
+		box(c, -13, -78, 26, 718 - top, 6, "#855139");
+		const half = width / 2 - 14;
+		const bottom = x === 1180 ? 190 : 610 - top;
+		path(c, `M${-half} 20H${half}Q${half + 75} 116 ${half} ${bottom}Q0 ${bottom - 48} ${-half} ${bottom}Q${-half + 58} 116 ${-half} 20Z`, "#fff1ce");
+		path(c, `M${-half} 20h42Q${-half + 101} 116 ${-half + 42} ${bottom - 10}L${-half} ${bottom}Q${-half + 58} 116 ${-half} 20Z`, "#e77858");
+		if (x === 1180) {
+			path(c, "M0 -78V-162Q65 -187 166 -146L134 -116L164 -82Q90 -103 0 -78Z", "#222942");
+			dot(c, 72, -130, 25, "#fff7dc");
+			box(c, 56, -117, 32, 19, 4, "#fff7dc");
+			for (const side of [-1, 1]) dot(c, 72 + side * 11, -129, 7, ink);
+			c.strokeStyle = "#b75742";
+			c.lineWidth = 11;
+			c.stroke(new Path2D("M0 77V147M-24 95H24M-48 116Q0 177 48 116"));
+			dot(c, 0, 66, 16, "#b75742");
+			dot(c, 0, 66, 6, "#fff1ce");
+		} else {
+			path(c, "M0 -76L104 -52L0 -25Z", "#e34f48");
+		}
+		c.restore();
+	}
+	c.restore();
+}
+
 function landscape(c: Ctx, b: Battle, original: Uint8Array) {
 	const { ground, stage } = b;
 	const night = stage === "warp",
@@ -103,7 +160,7 @@ function landscape(c: Ctx, b: Battle, original: Uint8Array) {
 	dot(c, 908, 92, 67, "#ffffff44");
 	dot(c, 908, 92, 49, "#fff5ae");
 	if (night) dot(c, 925, 80, 45, "#302d62");
-	if (!night)
+	if (!night && stage !== "ship")
 		for (const [x, y, k] of [
 			[55, 92, 1],
 			[329, 44, 0.6],
@@ -178,6 +235,9 @@ function landscape(c: Ctx, b: Battle, original: Uint8Array) {
 			dot(c, 0, 0, 5, ink);
 			c.restore();
 		}
+	} else if (stage === "ship") {
+		c.scale(1200 / WIDTH, 740 / HEIGHT);
+		shipBackdrop(c);
 	} else if (canyon) {
 		path(
 			c,
@@ -222,6 +282,18 @@ function landscape(c: Ctx, b: Battle, original: Uint8Array) {
 			depth += CELL;
 			const material = ground[cell];
 			if (!material) continue;
+			if (stage === "ship") {
+				if (material === CLOUD) {
+					const edge = layer < 4 || !solid(original, x, y + 4);
+					c.fillStyle = edge ? "#357ba3" : layer < 24 ? "#ffffff" : "#afdef7";
+				} else {
+					const seam = y % 20 < 2 || (x + Math.floor(y / 20) * 62) % 156 < 4;
+					c.fillStyle = layer < 4 ? "#472737" : layer < 10 ? "#ffc25e"
+						: seam ? "#623535" : y % 40 < 20 ? "#9f4e32" : "#bd6836";
+				}
+				c.fillRect(x, y, CELL, CELL);
+				continue;
+			}
 			if (material === WOOD) {
 				c.fillStyle =
 					layer < 2
@@ -241,7 +313,7 @@ function landscape(c: Ctx, b: Battle, original: Uint8Array) {
 							? "#e1e8ec"
 							: (x + y) % 22 < 4
 								? "#a4b1c6"
-								: "#697890"
+								: "#44546e"
 						: layer < 4
 							? "#ecfdff"
 							: (x + y) % 28 < 6
@@ -298,6 +370,7 @@ function landscape(c: Ctx, b: Battle, original: Uint8Array) {
 			c.fillRect(x, y, CELL, CELL);
 		}
 	}
+	if (stage === "ship") return;
 	for (let i = 0; i < 300; i++) {
 		const x = (i * 317) % WIDTH,
 			y = 150 + ((i * 61) % 580);
@@ -366,7 +439,10 @@ function tank(
 	);
 	box(c, 8, -5, 33, 10, 3, color, 3);
 	box(c, 34, -7, 10, 14, 3, light, 3);
-	if (aim) for (let j = 0; j < 5; j++) dot(c, 53 + j * 10, 0, 3, "#fff");
+	if (aim) {
+		const count = aimDotCount(aim.power);
+		for (let j = 0; j < count; j++) dot(c, 53 + j * 10, 0, 3, "#fff");
+	}
 	c.restore();
 	const face =
 		t.character === "strayCat"
@@ -470,13 +546,24 @@ function playerLabels(
 	c.restore();
 }
 
+const supplyColumns = { 回復: 0, 燃料: 1, 特殊弾: 2, ワープホール: 3 };
+
 export function renderer(
 	canvas: HTMLCanvasElement,
 	names: readonly string[],
+	sheet: HTMLImageElement,
 	seat?: number,
 ) {
 	const c = canvas.getContext("2d");
 	if (!c) throw new Error("Canvasを初期化できません");
+	// 上段は弾種順、中段は物資と地雷、下段中央は全威力共通の木樽。
+	const sprite = (row: number, column: number, x: number, y: number, size: number) => {
+		if (!sheet.complete || !sheet.naturalWidth) return false;
+		const w = sheet.naturalWidth / 5;
+		const h = sheet.naturalHeight / 3;
+		c.drawImage(sheet, column * w, row * h, w, h, x - size / 2, y - size / 2, size, size);
+		return true;
+	};
 	c.scale(canvas.width / WIDTH, canvas.height / HEIGHT);
 	c.lineJoin = "round";
 	const bg = document.createElement("canvas");
@@ -514,8 +601,7 @@ export function renderer(
 			c.stroke();
 			c.restore();
 		}
-		const platform = movingPlatform(b.stage, b.platformStep);
-		if (platform) {
+		for (const platform of movingPlatforms(b.stage, b.platformStep)) {
 			const { x, y, width, height } = platform;
 			box(c, x, y, width, height, 3, "#697890", 2);
 			box(c, x + 2, y + 1, width - 4, 4, 1, "#e1e8ec");
@@ -526,7 +612,7 @@ export function renderer(
 			c.fillStyle = "#2871b98c";
 			c.fillRect(0, b.water, WIDTH, HEIGHT - b.water);
 		}
-		if (b.rules && (b.round ?? 0) >= 9) {
+		if ((b.rules || b.stage === "ship") && (b.round ?? 0) >= floodStart(b.stage) - 1) {
 			const next = Math.max(0, (b.water ?? HEIGHT) - 38);
 			c.save();
 			c.strokeStyle = "#87e8ff";
@@ -564,48 +650,14 @@ export function renderer(
 				c.restore();
 			}
 		}
+		for (const { x, y } of b.barrels) {
+			if (!sprite(2, 2, x, y - 20, 44))
+				box(c, x - 16, y - 40, 32, 40, 7, "#ad672b", 3);
+		}
 		for (const item of b.items) {
-			c.save();
-			c.translate(item.x, item.y - 20);
-			if (item.kind === "ワープホール") {
-				c.shadowColor = "#a600ff";
-				c.shadowBlur = 14;
-				for (const [r, color] of [
-					[23, "#582d99"],
-					[20, "#bc8aff"],
-					[16, "#3e1168"],
-				] as const)
-					dot(c, 0, 0, r, color);
-				c.strokeStyle = "#f9dcff";
-				c.lineWidth = 3;
-				c.beginPath();
-				for (let i = 0; i < 90; i++)
-					c.lineTo(
-						Math.cos(i * 0.15) * i * 0.18,
-						Math.sin(i * 0.15) * i * 0.18,
-					);
-				c.stroke();
-			} else {
-				box(
-					c,
-					-17,
-					-15,
-					34,
-					32,
-					6,
-					item.kind === "回復"
-						? "#fff"
-						: item.kind === "燃料"
-							? "#209675"
-							: "#db8725",
-					3,
-				);
-				c.fillStyle = item.kind === "回復" ? "#c82935" : "#fff";
-				c.textAlign = "center";
-				c.font = '700 20px "Noto Sans JP", system-ui, sans-serif';
-				c.fillText({ 回復: "＋", 燃料: "油", 特殊弾: "弾" }[item.kind], 0, 8);
-			}
-			c.restore();
+			const size = item.kind === "ワープホール" ? 54 : 44;
+			if (!sprite(1, supplyColumns[item.kind], item.x, item.y - 20, size))
+				dot(c, item.x, item.y - 20, 16, "#ffbf47");
 		}
 		b.tanks.forEach((t, id) => {
 			if (isAlive(t))
@@ -622,8 +674,12 @@ export function renderer(
 			dot(c, p.x, p.y, 1 + (3 * i) / trail.length, "#ffffffbb");
 		});
 		for (const shell of b.shells ?? (b.shell ? [b.shell] : [])) {
-			dot(c, shell.x, shell.y, 7, ink);
-			dot(c, shell.x - 2, shell.y - 2, 3, "#ffe089");
+			const weapon = "weapon" in shell ? Number(shell.weapon) : b.weapon;
+			c.save();
+			c.translate(shell.x, shell.y);
+			c.rotate(Math.atan2(shell.vy, shell.vx) + Math.PI / 4);
+			if (!sprite(0, weapon, 0, 0, 24)) dot(c, 0, 0, 7, ink);
+			c.restore();
 		}
 		const now = performance.now();
 		const latestId = b.events?.at(-1)?.id ?? 0;
@@ -645,7 +701,7 @@ export function renderer(
 				c.stroke();
 			} else {
 				c.translate(x, y);
-				const size = 0.75 + progress;
+				const size = (0.75 + progress) * (event.barrel ? barrelPowers[event.barrel].radius : 1);
 				c.scale(size, size);
 				path(
 					c,

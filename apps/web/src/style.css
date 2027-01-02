@@ -80,7 +80,7 @@ main:has(.field) > section {
 	min-height: 0;
 }
 .field {
-	--field-ratio: 2.4;
+	--field-ratio: 2;
 	position: relative;
 	background: #203247;
 	aspect-ratio: var(--field-ratio);
@@ -196,22 +196,6 @@ canvas {
 	line-height: 1;
 	white-space: nowrap;
 }
-.field-wind {
-	position: absolute;
-	top: 10px;
-	right: calc(var(--map-inset, 0px) + 10px);
-	z-index: 1;
-	padding: 8px 10px;
-	border-radius: 8px;
-	background: #203247;
-	color: #fff;
-	pointer-events: none;
-}
-@container (max-width: 560px) {
-	.field-wind {
-		top: 48px;
-	}
-}
 .wind-track {
 	position: relative;
 	width: min(13vw, 130px);
@@ -234,8 +218,48 @@ canvas {
 .wind-fill {
 	position: absolute;
 	inset-block: 0;
-	background: #a8d8ff;
+	background-color: #8bcaff;
 	border-radius: inherit;
+	overflow: hidden;
+}
+.wind-fill[data-strength="medium"] {
+	background-color: #ffe273;
+}
+.wind-fill[data-strength="high"] {
+	background-color: #ff9b52;
+}
+@media (prefers-reduced-motion: no-preference) {
+	.wind-fill {
+		transition: background-color 180ms ease-out;
+	}
+	.wind-fill[data-direction="left"] {
+		--wind-sweep-start: 100%;
+		--wind-sweep-end: 0%;
+	}
+	.wind-fill[data-direction]::after {
+		content: "";
+		position: absolute;
+		inset-block: 2px;
+		width: clamp(3px, 30%, 12px);
+		background: linear-gradient(90deg, transparent, #fff, transparent);
+		transform: translateX(-50%);
+		animation: wind-sweep 2s linear infinite;
+	}
+	@keyframes wind-sweep {
+		0% {
+			left: var(--wind-sweep-start, 0%);
+			opacity: 0;
+		}
+		8%,
+		42% {
+			opacity: 0.78;
+		}
+		50%,
+		100% {
+			left: var(--wind-sweep-end, 100%);
+			opacity: 0;
+		}
+	}
 }
 .lobby-card {
 	max-width: 540px;
@@ -361,7 +385,7 @@ canvas {
 	margin: 8px 0 0;
 	color: #ffd363;
 }
-:is(.lobby-controls, .room-entry) input {
+:is(.lobby-controls, .room-entry) input:not([type="checkbox"]) {
 	font: inherit;
 	width: min(45vw, 240px);
 	padding: 7px 9px;
@@ -449,9 +473,13 @@ canvas {
 	white-space: nowrap;
 	box-shadow: 0 3px #101b27;
 }
-.buttons svg {
-	width: 22px;
-	flex: 0 0 22px;
+.item-icon {
+	flex: 0 0 26px;
+	height: 26px;
+	background: url("/battle-items.png") no-repeat 0 0 / 500% 300%;
+}
+.mine-icon {
+	background-position: 100% 50%;
 }
 kbd {
 	font: inherit;

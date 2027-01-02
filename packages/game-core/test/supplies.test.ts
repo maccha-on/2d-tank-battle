@@ -29,6 +29,22 @@ function beforeRound(
 	return { ...battle, active: count - 1, round: round - 1, seed };
 }
 
+it("初期配置は補充設定に依存せず、補充した樽だけが物資の上限に含まれる", () => {
+	const before = beforeRound(6, 1, 2, {mode:"simultaneous", format:"solo"});
+	const powers = new Set<string>();
+	for (let seed = 0; seed < 100; seed++) {
+		const off = skip({ ...before, seed });
+		expect(off.barrels).toEqual(before.barrels);
+		const on = skip({ ...before, seed, barrelSupplies:true });
+		const barrel = on.barrels.find(p => p.supply);
+		if (barrel) powers.add(barrel.power);
+	}
+	expect(powers).toEqual(new Set(["weak", "normal", "strong"]));
+	const full = skip({ ...before, barrelSupplies:true, barrels: [120, 320, 520].map(x => ({x, y:300, power:"weak", supply:true})) });
+	expect(full.items).toHaveLength(0);
+	expect(full.barrels).toHaveLength(3);
+});
+
 it.each([2, 3, 4, 5, 6])(
 	"%i人なら各手番に1枠ずつ補充の抽選枠がある",
 	(count) => {

@@ -19,7 +19,7 @@ export function normalizePlayerName(rawName: string) {
 	return name;
 }
 
-export type Settings = NonNullable<Battle["rules"]> & { stage: Stage };
+export type Settings = NonNullable<Battle["rules"]> & { stage: Stage; barrelSupplies?: boolean };
 export type Player = {
 	id: string;
 	name: string;

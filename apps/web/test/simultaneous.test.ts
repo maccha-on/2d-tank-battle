@@ -75,6 +75,7 @@ it("6人の予約は本人にだけ届き、取消後に一斉発射できる", 
 				.timeout(1000)
 				.emitWithAck("settings", {
 					stage: "meadow",
+					barrelSupplies: true,
 					format: "team",
 					mode: "simultaneous",
 				}),
@@ -89,6 +90,8 @@ it("6人の予約は本人にだけ届き、取消後に一斉発射できる", 
 			return frame;
 		});
 		expect(first.players.filter((p) => p.team === "red")).toHaveLength(3);
+		expect(first.state.barrelSupplies).toBe(true);
+		expect(first.state.barrels).toHaveLength(1);
 		expect(first.players.filter((p) => p.team === "blue")).toHaveLength(3);
 		expect(outsider.frames).toHaveLength(0);
 		const index = first.players.findIndex((p) => p.id === host.socket.id);

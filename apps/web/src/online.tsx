@@ -330,6 +330,11 @@ export function OnlineLobby({
 										))}
 									</select>
 								</label>
+								<label>
+									<input type="checkbox" checked={room.settings.barrelSupplies ?? false}
+										disabled={!host} onChange={(e) => configure({ barrelSupplies: e.target.checked })} />
+									物資に火薬樽を含める
+								</label>
 							</div>
 						</fieldset>
 						<fieldset className="waiting-settings">
